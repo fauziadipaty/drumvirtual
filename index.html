@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Drum Jari - Fauzi Adipaty</title>
+<title>Drum Angin - Fauzi Adipaty</title>
 <style>
 body{margin:0 auto;max-width:720px;padding:20px 16px;text-align:center;font:16px/1.5 system-ui,sans-serif;color:#f4ecd8;background:radial-gradient(ellipse 120% 55% at 50% 0,#6b7a38 0,transparent 70%) #1d2413;min-height:100vh}
 h1{font:700 3rem Georgia,serif;margin:4px 0}
@@ -14,8 +14,8 @@ body.full canvas{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max
 body.full #exit{display:block}
 </style></head><body>
 <b>Fauzi Adipaty</b>
-<h1>Drum Jari</h1>
-<p>Susunan drum seperti aslinya dengan snare di tengah, dan semua drum bisa dipukul tangan mana saja. Ayunan lebih cepat berbunyi lebih keras. Ambil dulu kedua stik dengan menyentuhnya di layar, lalu ayunkan lengan ke bawah seperti memukul dengan stik. Angkat kaki lalu hentakkan untuk pedal: kaki kanan kick, kaki kiri hi-hat. Mundur 2–3 meter dan berdiri di tengah layar sampai kepala, tangan, dan kaki terlihat.</p>
+<h1>Drum Angin</h1>
+<p>Susunan drum seperti aslinya dengan snare di tengah, dan semua drum bisa dipukul tangan mana saja. Ayunan lebih cepat berbunyi lebih keras. Ambil dulu kedua stik dengan membuka telapak tangan kiri dan kanan (lima jari terbuka) ke arah kamera, lalu ayunkan lengan ke bawah seperti memukul dengan stik. Angkat kaki lalu hentakkan untuk pedal: kaki kanan kick, kaki kiri hi-hat. Mundur 2–3 meter dan berdiri di tengah layar sampai kepala, tangan, dan kaki terlihat.</p>
 <button id="start">Nyalakan kamera</button>
 <button id="show">Sembunyikan posisi drum</button>
 <button id="mode">Ganti ke landscape</button>
@@ -71,7 +71,21 @@ function hit(s,n,vol){
   if(s==='hat')s='close'; // hi-hat selalu tertutup
   play(s,vol);banner={n,t:performance.now()};
 }
-const arm={},feet={};
+const arm={},feet={},tr={}; // tr: posisi stabil tiap tangan
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+// pendeteksi jari, hanya dipakai saat mengambil stik
+let handAI=null, hands=[];
+async function loadHands(){
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  const m=await import(base+'/vision_bundle.mjs');
+  const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
+  handAI=await m.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
+}
+// telapak terbuka = kelima jari lurus
+function isOpen(l){
+  const d=(a,b)=>Math.hypot((l[a].x-l[b].x)*v.videoWidth,(l[a].y-l[b].y)*v.videoHeight);
+  return [8,12,16,20].every(i=>d(i,0)>d(i-2,0)*1.15)&&d(4,17)>d(3,17)*1.05;
+}
 let size='', tall=innerHeight>=innerWidth;
 function label(){
   $('mode').textContent=tall?'Ganti ke landscape':'Ganti ke potret';
@@ -87,7 +101,7 @@ function draw(r){
   const fit=full&&(c.clientHeight>=c.clientWidth)===tall, now=performance.now();
   const W=fit?c.clientWidth:tall?480:854,H=fit?c.clientHeight:tall?854:480;
   const wide=tall?.75:1; // di potret, drum dirapatkan ke tengah
-  if(size!==W+'x'+H){size=W+'x'+H;c.width=W;c.height=H;body=null;for(const o of [arm,feet])for(const k in o)delete o[k]}
+  if(size!==W+'x'+H){size=W+'x'+H;c.width=W;c.height=H;body=null;for(const o of [arm,feet,tr])for(const k in o)delete o[k]}
   const k=Math.min(W/vw,H/vh),dw=vw*k,dh=vh*k,ox=(W-dw)/2,oy=(H-dh)/2;
   g.fillStyle='#000';g.fillRect(0,0,W,H);
   g.save();g.translate(W,0);g.scale(-1,1);g.drawImage(r.image,W-ox-dw,oy,dw,dh);g.restore();
@@ -110,17 +124,36 @@ function draw(r){
     const T=body.T;
     if(Math.hypot(a.Wr.x-b.Wr.x,a.Wr.y-b.Wr.y)<T*.1||segd(a.Wr,b.E,b.Wr)<T*.08||segd(b.Wr,a.E,a.Wr)<T*.08)ok[a.v<b.v?15:16]=false;
   }
+  // kunci tiap stik ke tangannya sendiri
+  for(const w of [15,16]){
+    if(!ok[w]||!body)continue;
+    const n=pos[w],t=tr[w],o=pos[w===15?16:15],T=body.T;
+    if(t){
+      const move=dist(n.Wr,t.Wr);
+      // loncat jauh, atau tiba-tiba pindah ke tangan sebelah = salah baca: stik tetap di tempat
+      const stolen=o&&dist(n.Wr,o.Wr)<T*.25&&move>T*.25;
+      if((move>T*.7||stolen)&&now-t.t<500){ok[w]=false;continue}
+      if(move<T*.025){n.E=t.E;n.Wr=t.Wr} // tangan diam, stik diam
+    }
+    tr[w]={E:n.E,Wr:n.Wr,t:now};
+  }
   // lengan: ujung stik = perpanjangan lengan bawah, diukur terhadap bahu supaya badan yang bergoyang tidak dihitung
   const sh=seen(11)&&seen(12)?{x:(at(11).x+at(12).x)/2,y:(at(11).y+at(12).y)/2}:null;
   for(const [e,w] of [[13,15],[14,16]]){
-    if(!body||!sh||!ok[w]){delete arm[w];continue}
-    const E=at(e),Wr=at(w),tip={x:Wr.x+(Wr.x-E.x)*.7,y:Wr.y+(Wr.y-E.y)*.7};
+    const stickAt=(E,Wr)=>({x:Wr.x+(Wr.x-E.x)*.7,y:Wr.y+(Wr.y-E.y)*.7});
+    if(!body||!sh||!ok[w]){ // tangan tidak terbaca: stik diam di posisi terakhir, tidak memukul
+      const t=tr[w];
+      if(held[w]&&t){const q=stickAt(t.E,t.Wr);stick(t.Wr.x,t.Wr.y,q.x,q.y,Math.max(5,body.T*.035))}
+      if(arm[w])arm[w].hist=[];
+      continue;
+    }
+    const {E,Wr}=pos[w],tip=stickAt(E,Wr);
     const s=arm[w]||(arm[w]={hist:[],peak:0,ready:true,t:0,prev:0});
-    if(!held[w]){ // sentuh stik di layar dengan tangan untuk mengambilnya
-      for(const n of [0,1]){
-        const x=W*(n?.82:.18),y=H*.55;
-        if(!taken[n]&&!held[w]&&[Wr,tip].some(q=>Math.hypot(q.x-x,q.y-y)<Math.min(W,H)*.13)){taken[n]=held[w]=true;s.ready=false;s.low=1e9}
-      }
+    if(!held[w]){ // buka telapak tangan sebentar untuk mengambil stik
+      const open=hands.some(l=>isOpen(l)&&dist({x:(1-l[0].x)*dw+ox,y:l[0].y*dh+oy},Wr)<body.T*.45);
+      if(!open)s.openAt=0;
+      else if(!s.openAt)s.openAt=now;
+      else if(now-s.openAt>350){taken[w===15?0:1]=held[w]=true;s.ready=false;s.low=1e9;s.openAt=0}
     }
     if(held[w])stick(Wr.x,Wr.y,tip.x,tip.y,Math.max(5,body.T*.035));
     if(!held[w]||!ready()){s.hist=[];continue}
@@ -170,17 +203,12 @@ function draw(r){
     for(const d of KIT){const {x,y}=dp(d);g.strokeStyle=d.h==='L'?'#ffe14d':'#4dffb0';g.beginPath();g.ellipse(x,y,S*.25,S*.1,0,0,7);g.stroke();g.fillText(d.n,x,y)}
   }
   if(!ready()){
-    const m=Math.min(W,H);
-    for(const n of [0,1])if(!taken[n]){
-      const x=W*(n?.82:.18),y=H*.55;
-      g.lineWidth=4;g.strokeStyle='#d9b95c';g.fillStyle='#0008';g.beginPath();g.arc(x,y,m*.13,0,7);g.fill();g.stroke();
-      stick(x-m*.05,y+m*.09,x+m*.05,y-m*.09,m*.025);
-    }
-    g.fillStyle='#fff';g.font='bold '+m*.06+'px system-ui';g.fillText('Ambil kedua stik',W/2,H*.16);
+    const m=Math.min(W,H),need=!taken[0]&&!taken[1]?'kiri & kanan':!taken[0]?'kiri':'kanan';
+    g.fillStyle='#fff';g.font='bold '+m*.05+'px system-ui';g.fillText(handAI?'Buka telapak tangan '+need:'Memuat pendeteksi jari…',W/2,H*.16);
   }
   if(now-banner.t<300){g.fillStyle='#fff';g.font='bold '+Math.min(W,H)*.08+'px system-ui';g.fillText(banner.n,W/2,H*.08)}
 }
-$('drop').onclick=()=>{taken[0]=taken[1]=false;for(const k in held)delete held[k]};
+$('drop').onclick=()=>{taken[0]=taken[1]=false;for(const k in held)delete held[k];for(const k in arm)delete arm[k]};
 $('show').onclick=()=>{show=!show;$('show').textContent=show?'Sembunyikan posisi drum':'Lihat posisi drum'};
 const root=document.documentElement;
 const leave=()=>document.body.classList.remove('full');
@@ -202,13 +230,17 @@ $('start').onclick=async()=>{
   $('start').disabled=true;$('msg').textContent='Memuat, tunggu sebentar…';
   try{
     await audio();
+    await loadHands();
     v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user',frameRate:{ideal:60}}});
     await v.play();
     navigator.wakeLock?.request('screen').catch(()=>{});
     const pose=new Pose({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/'+f});
     pose.setOptions({modelComplexity:0,smoothLandmarks:true,minDetectionConfidence:.5,minTrackingConfidence:.5});
     pose.onResults(draw);await pose.initialize();$('msg').textContent='';
-    const loop=async()=>{if(!document.hidden)await pose.send({image:v});requestAnimationFrame(loop)};
+    const loop=async()=>{if(!document.hidden){
+      hands=!ready()&&v.readyState>1?handAI.detectForVideo(v,performance.now()).landmarks:[];
+      await pose.send({image:v});
+    }requestAnimationFrame(loop)};
     loop();
   }catch(e){$('msg').textContent='Gagal memulai: '+e.message;$('start').disabled=false}
 };
