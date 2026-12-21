@@ -32,7 +32,7 @@ const $=id=>document.getElementById(id), c=$('c'), g=c.getContext('2d'), v=$('v'
 // posisi mengikuti foto drum (dilihat dari pemain); satuan = panjang badan, dari tengah bahu
 const KIT=[ // h: tangan yang memainkan (L kiri, R kanan)
  {n:'Crash kiri',s:'crash',x:-.95,y:0,h:'L'},{n:'High tom',s:'high',x:-.35,y:.3,h:'L'},
- {n:'Hi-hat',s:'hat',x:-.95,y:.45,h:'L'},{n:'Snare',s:'snare',x:-.4,y:.65,h:'L'},
+ {n:'Hi-hat',s:'hat',x:-.7,y:.45,h:'LR'},{n:'Snare',s:'snare',x:-.4,y:.65,h:'L'},
  {n:'Mid tom',s:'mid',x:.15,y:.3,h:'R'},{n:'Ride',s:'ride',x:.7,y:.05,h:'R'},
  {n:'Floor tom',s:'floor',x:.5,y:.65,h:'R'},{n:'Crash kanan',s:'crash',x:1.1,y:.3,h:'R'}];
 let show=false, body=null, banner={n:'',t:0};
@@ -68,7 +68,7 @@ function stick(x1,y1,x2,y2,w){
 }
 function hit(s,n){
   if(!ready())return;
-  if(s==='hat')s=feet[27]&&feet[27].up?'open':'close';
+  if(s==='hat')s='close'; // hi-hat selalu tertutup
   play(s);banner={n,t:performance.now()};
 }
 const arm={},feet={};
@@ -108,7 +108,7 @@ function draw(r){
     const a=pos[15],b=pos[16];
     const segd=(q,A,B)=>{const dx=B.x-A.x,dy=B.y-A.y,t=Math.max(0,Math.min(1,((q.x-A.x)*dx+(q.y-A.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(q.x-A.x-t*dx,q.y-A.y-t*dy)};
     const T=body.T;
-    if(Math.hypot(a.Wr.x-b.Wr.x,a.Wr.y-b.Wr.y)<T*.2||segd(a.Wr,b.E,b.Wr)<T*.15||segd(b.Wr,a.E,a.Wr)<T*.15)ok[a.v<b.v?15:16]=false;
+    if(Math.hypot(a.Wr.x-b.Wr.x,a.Wr.y-b.Wr.y)<T*.2||segd(a.Wr,b.E,b.Wr)<T*.08||segd(b.Wr,a.E,a.Wr)<T*.08)ok[a.v<b.v?15:16]=false;
   }
   // lengan: ujung stik = perpanjangan lengan bawah, diukur terhadap bahu supaya badan yang bergoyang tidak dihitung
   const sh=seen(11)&&seen(12)?{x:(at(11).x+at(12).x)/2,y:(at(11).y+at(12).y)/2}:null;
@@ -126,16 +126,24 @@ function draw(r){
     if(!held[w]||!ready()){s.hist=[];continue}
     const rel=(tip.y-sh.y)/body.T, v=s.hist.length?rel-s.prev:0;s.prev=rel;
     if(Math.abs(v)>.7){s.hist=[];continue} // titik melompat = salah baca
-    s.hist.push({t:now,r:rel});while(s.hist[0].t<now-450)s.hist.shift();
+    s.hist.push({t:now,r:rel,p:tip});while(s.hist[0].t<now-450)s.hist.shift();
     const top=Math.min(...s.hist.map(h=>h.r)),drop=rel-top;
     if(drop<.05)s.peak=0;
     if(v>s.peak)s.peak=v;
-    if(!s.ready){if(rel<s.low-.12)s.ready=true;continue}
+    if(!s.ready){if(rel<s.low-(s.gap||.12))s.ready=true;continue}
     // pukulan = ayunan turun jauh dan cepat, lalu melambat di bawah. Tangan diam tidak dihitung.
-    if(drop>.25&&s.peak>.08&&v<s.peak*.5&&v>-.02&&now-s.t>120){
-      let best,bd=1e9;
-      for(const d of KIT){if(d.h!==(w===15?'L':'R'))continue;const P=dp(d),q=Math.hypot(tip.x-P.x,tip.y-P.y);if(q<bd){bd=q;best=d}}
-            hit(best.s,best.n);s.ready=false;s.t=now;s.low=rel;s.peak=0;
+    // titik terbawah ayunan: dipakai untuk hi-hat, karena stik sering sudah memantul naik saat terbaca
+    const low=s.hist.reduce((m,h)=>h.r>m.r?h:m);
+    const nearest=q=>{let best,bd=1e9;
+      for(const d of KIT){if(!d.h.includes(w===15?'L':'R'))continue;const P=dp(d),j=Math.hypot(q.x-P.x,q.y-P.y);if(j<bd){bd=j;best=d}}
+      return {d:best,q:bd}};
+    const H1=nearest(low.p), hat=H1.d.s==='hat'&&H1.q<S*.35;
+    // hi-hat cukup dengan ayunan pendek; drum lain tetap seperti semula
+    const swing=hat?low.r-top>.12&&s.peak>.04&&v<s.peak*.5
+                   :drop>.25&&s.peak>.08&&v<s.peak*.5&&v>-.02;
+    if(swing&&now-s.t>120){
+      const d=hat?H1.d:nearest(tip).d;
+      hit(d.s,d.n);s.ready=false;s.t=now;s.low=hat?low.r:rel;s.peak=0;s.gap=hat?.07:.12;s.hist=[];
     }
   }
   // kaki: hanya pergelangan atau lutut yang jelas terlihat, diukur terhadap pinggul sisi yang sama
